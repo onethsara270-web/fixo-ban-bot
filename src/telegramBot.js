@@ -5,7 +5,7 @@ function createTelegramBot({ token, admins, controlUrl, controlToken, deleteAfte
   const bot = new Bot(token);
   const APP = 'FIXO';
 
-  const rateBuckets = new Map(); // userId -> {count, resetAt}
+  const rateBuckets = new Map();
   const RATE_LIMIT = 8;
   const RATE_WINDOW = 10_000;
 
@@ -34,30 +34,22 @@ function createTelegramBot({ token, admins, controlUrl, controlToken, deleteAfte
     return res.json();
   };
 
-  // public rate limit only, no admin gate here
   bot.use(async (ctx, next) => {
     if (!ctx.from) return;
     if (rateLimited(ctx.from.id)) return;
     await next();
   });
 
-  // ── PUBLIC ──
   bot.command('start', ctx => ctx.reply(
-    `${APP} — pair ban control\n\n` +
-    `public commands:\n/id — your telegram id\n/help — this list\n\n` +
-    `admin commands available to authorized users only.`
+    `${APP} — pair ban control\n\npublic:\n/id /help\n\nadmin commands: authorized users only.`
   ));
 
   bot.command('help', ctx => ctx.reply(
-    `public:\n` +
-    `/start /help /id\n\n` +
-    `admin:\n` +
-    `/status /flagged /pairs /seen /find <name> /ban <jid1> <jid2> [reason] /unban <jid>`
+    `public: /start /help /id\n\nadmin: /status /flagged /pairs /seen /find <name> /ban <jid1> <jid2> [reason] /unban <jid>`
   ));
 
   bot.command('id', ctx => ctx.reply(String(ctx.from.id)));
 
-  // ── ADMIN ──
   bot.command('status', async ctx => {
     if (!isAdmin(ctx.from.id)) return;
     const s = await api('/status');
