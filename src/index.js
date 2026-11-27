@@ -20,7 +20,7 @@ const CONTROL_PORT = Number(process.env.CONTROL_PORT || 47821);
 const CONTROL_TOKEN = process.env.CONTROL_TOKEN || crypto.randomBytes(24).toString('hex');
 const TG_TOKEN = process.env.TG_TOKEN;
 const TG_ADMINS = (process.env.TG_ADMINS || '').split(',').map(Number).filter(Boolean);
-const PHONE_NUMBER = process.env.PHONE_NUMBER;
+const PHONE_NUMBER = (process.env.PHONE_NUMBER || '').replace(/\D/g, '');
 
 let reconnectAttempts = 0;
 
@@ -32,24 +32,25 @@ async function startWhatsApp(pb) {
   const sock = makeWASocket({
     auth: state,
     version,
-    printQRInTerminal: !PHONE_NUMBER,
     syncFullHistory: false
   });
 
   sock.ev.on('creds.update', saveCreds);
 
-  if (PHONE_NUMBER && !state.creds.registered) {
+  // pairing code — only on first run (not registered yet)
+  if (!state.creds.registered) {
+    console.log(`[${APP}] not registered — requesting pairing code for ${PHONE_NUMBER}`);
     setTimeout(async () => {
       try {
         const code = await sock.requestPairingCode(PHONE_NUMBER);
-        console.log('================================');
-        console.log(`[${APP}] PAIRING CODE:`, code);
-        console.log('WhatsApp → Linked Devices → Link with phone number');
-        console.log('================================');
+        console.log('============================================');
+        console.log(`[${APP}] PAIRING CODE: ${code}`);
+        console.log('WhatsApp → Settings → Linked Devices → Link with phone number');
+        console.log('============================================');
       } catch (e) {
         console.error(`[${APP}] pairing code failed:`, e.message);
       }
-    }, 3000);
+    }, 5000);
   }
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
@@ -69,7 +70,10 @@ async function startWhatsApp(pb) {
     }
   });
 
-  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+    if (qr) {
+      console.log(`[${APP}] QR available — but PHONE_NUMBER path is preferred; if pairing failed, scan:`, qr);
+    }
     if (connection === 'open') {
       reconnectAttempts = 0;
       console.log(`[${APP}] WhatsApp connected`);
@@ -91,6 +95,11 @@ async function startWhatsApp(pb) {
 }
 
 async function main() {
+  if (!PHONE_NUMBER) {
+    console.error(`[${APP}] PHONE_NUMBER env var is required — set it in Render dashboard (e.g. 94703945265)`);
+    process.exit(1);
+  }
+
   const pb = await new PairBanManager({
     file: path.join(DATA_DIR, 'fixo-pairban.json'),
     floodThreshold: 5,
