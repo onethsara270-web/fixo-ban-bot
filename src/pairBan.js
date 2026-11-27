@@ -104,6 +104,14 @@ class PairBanManager extends EventEmitter {
     }
     return false;
   }
+
+  async banFlaggedPair(a, b) {
+    this._ensure();
+    if (this.flagged.has(a) && this.flagged.has(b)) {
+      return this.banPair(a, b, 'status_flood_pair');
+    }
+    return false;
+  }
 }
 
 module.exports = { PairBanManager };
