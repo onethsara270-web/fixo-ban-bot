@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: fixo-pairban
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: TG_TOKEN
+        sync: false
+      - key: TG_ADMINS
+        sync: false
+      - key: CONTROL_TOKEN
+        sync: false
+      - key: PHONE_NUMBER
+        sync: false
+      - key: DATA_DIR
+        value: /var/data
+    disk:
+      name: fixo-data
+      mountPath: /var/data
+      sizeGB: 1

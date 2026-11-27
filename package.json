@@ -1,0 +1,16 @@
+{
+  "name": "fixo-pairban",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "engines": {
+    "node": "20.x"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.0",
+    "grammy": "^1.30.0"
+  }
+}
