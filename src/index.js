@@ -23,10 +23,26 @@ const TG_ADMINS = (process.env.TG_ADMINS || '').split(',').map(Number).filter(Bo
 const PHONE_NUMBER = (process.env.PHONE_NUMBER || '').replace(/\D/g, '');
 
 let reconnectAttempts = 0;
+let RESOLVED_DATA_DIR = DATA_DIR;
+
+async function ensureDataDir(dir) {
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.access(dir, fs.constants.W_OK);
+    return dir;
+  } catch (e) {
+    if (e.code === 'EACCES' || e.code === 'EROFS' || e.code === 'ENOENT' || e.code === 'EPERM') {
+      const fallback = path.join(process.cwd(), 'data');
+      console.warn(`[${APP}] ${dir} not writable (${e.code}) — falling back to ${fallback}`);
+      await fs.mkdir(fallback, { recursive: true });
+      return fallback;
+    }
+    throw e;
+  }
+}
 
 async function startWhatsApp(pb) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const { state, saveCreds } = await useMultiFileAuthState(path.join(DATA_DIR, 'auth'));
+  const { state, saveCreds } = await useMultiFileAuthState(path.join(RESOLVED_DATA_DIR, 'auth'));
   const { version } = await fetchLatestBaileysVersion();
 
   const sock = makeWASocket({
@@ -37,7 +53,6 @@ async function startWhatsApp(pb) {
 
   sock.ev.on('creds.update', saveCreds);
 
-  // pairing code — only on first run (not registered yet)
   if (!state.creds.registered) {
     console.log(`[${APP}] not registered — requesting pairing code for ${PHONE_NUMBER}`);
     setTimeout(async () => {
@@ -72,7 +87,7 @@ async function startWhatsApp(pb) {
 
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (qr) {
-      console.log(`[${APP}] QR available — but PHONE_NUMBER path is preferred; if pairing failed, scan:`, qr);
+      console.log(`[${APP}] QR available:`, qr);
     }
     if (connection === 'open') {
       reconnectAttempts = 0;
@@ -81,7 +96,7 @@ async function startWhatsApp(pb) {
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
-        console.error(`[${APP}] logged out — wipe data/auth and re-pair`);
+        console.error(`[${APP}] logged out — wipe ${RESOLVED_DATA_DIR}/auth and re-pair`);
         return;
       }
       reconnectAttempts++;
@@ -96,12 +111,15 @@ async function startWhatsApp(pb) {
 
 async function main() {
   if (!PHONE_NUMBER) {
-    console.error(`[${APP}] PHONE_NUMBER env var is required — set it in Render dashboard (e.g. 94703945265)`);
+    console.error(`[${APP}] PHONE_NUMBER env var is required — set it in Render dashboard`);
     process.exit(1);
   }
 
+  RESOLVED_DATA_DIR = await ensureDataDir(DATA_DIR);
+  console.log(`[${APP}] data dir: ${RESOLVED_DATA_DIR}`);
+
   const pb = await new PairBanManager({
-    file: path.join(DATA_DIR, 'fixo-pairban.json'),
+    file: path.join(RESOLVED_DATA_DIR, 'fixo-pairban.json'),
     floodThreshold: 5,
     floodWindowMs: 3000,
     autoBanOnFlood: true
