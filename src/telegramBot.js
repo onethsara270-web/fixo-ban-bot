@@ -45,7 +45,7 @@ function createTelegramBot({ token, admins, controlUrl, controlToken, deleteAfte
   ));
 
   bot.command('help', ctx => ctx.reply(
-    `public: /start /help /id\n\nadmin: /status /flagged /pairs /seen /find <name> /ban <jid1> <jid2> [reason] /unban <jid>`
+    `public: /start /help /id\n\nadmin: /status /flagged /pairs /seen /find <name> /ban <jid1> <jid2> [reason] /banvariant <jid> [reason] /unbanall <jid> /unban <jid>`
   ));
 
   bot.command('id', ctx => ctx.reply(String(ctx.from.id)));
@@ -67,7 +67,7 @@ function createTelegramBot({ token, admins, controlUrl, controlToken, deleteAfte
     const { pairs } = await api('/pairs');
     if (!pairs.length) return ctx.reply('none');
     await ctx.reply(pairs.slice(-20).map(p =>
-      `${p.a} ↔ ${p.b}${p.b ? '' : ' (solo)'} [${p.reason}]`
+      `${p.a} ↔ ${p.b || '(solo)'} [${p.reason}]`
     ).join('\n'));
   });
 
@@ -80,11 +80,20 @@ function createTelegramBot({ token, admins, controlUrl, controlToken, deleteAfte
 
   bot.command('find', async ctx => {
     if (!isAdmin(ctx.from.id)) return;
-    const q = ctx.match.trim().toLowerCase();
+    const q = ctx.match.trim();
     if (!q) return ctx.reply('usage: /find <name>');
-    const { seen } = await api('/seen');
-    const hits = seen.filter(([j, n]) => (n || '').toLowerCase().includes(q) || j.includes(q));
-    await ctx.reply(hits.length ? hits.map(([j,n]) => `${n||'-'} → ${j}`).join('\n') : 'no match');
+    const { matches } = await api(`/lookup?q=${encodeURIComponent(q)}`);
+    if (!matches.length) return ctx.reply('no match');
+    const lines = [];
+    for (const m of matches) {
+      lines.push(`${m.name || '-'} → ${m.jid}${m.banned ? ' [BANNED]' : ''}`);
+      if (m.variants.length > 1) {
+        for (const v of m.variants) {
+          if (v !== m.jid) lines.push(`  alias: ${v}`);
+        }
+      }
+    }
+    await ctx.reply(lines.join('\n'));
   });
 
   bot.command('ban', async ctx => {
@@ -96,7 +105,29 @@ function createTelegramBot({ token, admins, controlUrl, controlToken, deleteAfte
       method: 'POST',
       body: JSON.stringify({ a, b, reason: rest.join(' ') || 'telegram' })
     });
-    await ctx.reply(r.ok ? `${APP}: banned` : 'already banned / invalid');
+    if (r.ok) {
+      const extras = r.aliases && r.aliases.length > 2
+        ? `\naliases banned: ${r.aliases.length}`
+        : '';
+      await ctx.reply(`${APP}: banned${extras}`);
+    } else {
+      await ctx.reply('already banned / invalid');
+    }
+    if (deleteAfter) await ctx.deleteMessage().catch(() => {});
+  });
+
+  bot.command('banvariant', async ctx => {
+    if (!isAdmin(ctx.from.id)) return;
+    const parts = ctx.match.trim().split(/\s+/);
+    if (!parts[0]) return ctx.reply('usage: /banvariant <jid> [reason]');
+    const [jid, ...rest] = parts;
+    const r = await api('/ban-variants', {
+      method: 'POST',
+      body: JSON.stringify({ jid, reason: rest.join(' ') || 'telegram' })
+    });
+    await ctx.reply(r.ok
+      ? `${APP}: banned ${r.banned.length} variant(s)\n${r.banned.join('\n')}`
+      : 'already banned / no variants');
     if (deleteAfter) await ctx.deleteMessage().catch(() => {});
   });
 
@@ -106,6 +137,20 @@ function createTelegramBot({ token, admins, controlUrl, controlToken, deleteAfte
     if (!jid) return ctx.reply('usage: /unban <jid>');
     const r = await api('/unban', { method: 'POST', body: JSON.stringify({ jid }) });
     await ctx.reply(r.ok ? `${APP}: unbanned` : 'not found');
+    if (deleteAfter) await ctx.deleteMessage().catch(() => {});
+  });
+
+  bot.command('unbanall', async ctx => {
+    if (!isAdmin(ctx.from.id)) return;
+    const jid = ctx.match.trim();
+    if (!jid) return ctx.reply('usage: /unbanall <jid>');
+    const r = await api('/unban', {
+      method: 'POST',
+      body: JSON.stringify({ jid, all: true })
+    });
+    await ctx.reply(r.ok
+      ? `${APP}: unbanned\n${r.unbanned.join('\n')}`
+      : 'not found');
     if (deleteAfter) await ctx.deleteMessage().catch(() => {});
   });
 
