@@ -10,7 +10,8 @@
     "node": "20.x"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.0.0-rc14",
-    "grammy": "^1.48.0"
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "grammy": "^1.48.0",
+    "sharp": "^0.33.5"
   }
 }
