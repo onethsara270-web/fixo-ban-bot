@@ -3,6 +3,12 @@ const fs = require('fs/promises');
 const path = require('path');
 const { EventEmitter } = require('events');
 
+function extractDigits(jid) {
+  if (!jid) return '';
+  const local = String(jid).split('@')[0].split(':')[0];
+  return local.replace(/\D/g, '');
+}
+
 class PairBanManager extends EventEmitter {
   constructor(opts = {}) {
     super();
@@ -11,6 +17,7 @@ class PairBanManager extends EventEmitter {
     this.floodWindowMs = opts.floodWindowMs ?? 3000;
     this.autoBanOnFlood = opts.autoBanOnFlood ?? true;
     this.banned = new Set();
+    this.bannedNumbers = new Set();
     this.flagged = new Set();
     this.pairs = [];
     this.statusLog = new Map();
@@ -23,6 +30,7 @@ class PairBanManager extends EventEmitter {
       const raw = await fs.readFile(this.file, 'utf8');
       const d = JSON.parse(raw);
       this.banned = new Set(d.banned || []);
+      this.bannedNumbers = new Set(d.bannedNumbers || []);
       this.flagged = new Set(d.flagged || []);
       this.pairs = d.pairs || [];
     } catch (e) {
@@ -36,6 +44,7 @@ class PairBanManager extends EventEmitter {
     this._queue = this._queue.then(async () => {
       const data = JSON.stringify({
         banned: [...this.banned],
+        bannedNumbers: [...this.bannedNumbers],
         flagged: [...this.flagged],
         pairs: this.pairs
       }, null, 2);
@@ -50,8 +59,42 @@ class PairBanManager extends EventEmitter {
     if (!this._loaded) throw new Error('call await init() first');
   }
 
-  isBanned(jid) { this._ensure(); return this.banned.has(jid); }
+  isBanned(jid) {
+    this._ensure();
+    if (this.banned.has(jid)) return true;
+    const digits = extractDigits(jid);
+    if (digits && this.bannedNumbers.has(digits)) return true;
+    return false;
+  }
+
+  isNumberBanned(digits) {
+    this._ensure();
+    if (!digits) return false;
+    return this.bannedNumbers.has(String(digits).replace(/\D/g, ''));
+  }
+
   isFlagged(jid) { this._ensure(); return this.flagged.has(jid); }
+
+  async banNumber(digits, reason = 'manual') {
+    this._ensure();
+    digits = String(digits || '').replace(/\D/g, '');
+    if (!digits) return false;
+    if (this.bannedNumbers.has(digits)) return false;
+    this.bannedNumbers.add(digits);
+
+    if (this.seen) {
+      for (const [jid] of this.seen.entries()) {
+        if (extractDigits(jid) === digits) {
+          this.banned.add(jid);
+          this.flagged.delete(jid);
+          this.statusLog.delete(jid);
+        }
+      }
+    }
+    this.emit('ban-number', { digits, reason });
+    await this._persist();
+    return true;
+  }
 
   async banPair(a, b, reason = 'manual') {
     this._ensure();
@@ -81,9 +124,21 @@ class PairBanManager extends EventEmitter {
     return had || removed > 0;
   }
 
+  async unbanNumber(digits) {
+    this._ensure();
+    digits = String(digits || '').replace(/\D/g, '');
+    if (!digits) return false;
+    const had = this.bannedNumbers.delete(digits);
+    for (const jid of [...this.banned]) {
+      if (extractDigits(jid) === digits) this.banned.delete(jid);
+    }
+    if (had) await this._persist();
+    return had;
+  }
+
   recordStatus(jid) {
     this._ensure();
-    if (this.banned.has(jid)) return false;
+    if (this.isBanned(jid)) return false;
 
     const now = Date.now();
     const log = this.statusLog.get(jid) || [];
@@ -97,6 +152,8 @@ class PairBanManager extends EventEmitter {
       this.emit('flood', { jid, count: this.floodThreshold, windowMs: this.floodWindowMs });
       if (this.autoBanOnFlood) {
         this.banned.add(jid);
+        const digits = extractDigits(jid);
+        if (digits) this.bannedNumbers.add(digits);
         this.emit('ban', { a: jid, b: null, reason: 'status_flood' });
       }
       this._persist();
@@ -104,14 +161,6 @@ class PairBanManager extends EventEmitter {
     }
     return false;
   }
-
-  async banFlaggedPair(a, b) {
-    this._ensure();
-    if (this.flagged.has(a) && this.flagged.has(b)) {
-      return this.banPair(a, b, 'status_flood_pair');
-    }
-    return false;
-  }
 }
 
-module.exports = { PairBanManager };
+module.exports = { PairBanManager, extractDigits };
