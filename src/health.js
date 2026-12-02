@@ -1,16 +1,16 @@
 'use strict';
 const http = require('http');
 
-function startHealthServer(port, pb) {
+function startHealthServer(port, tenantManager) {
   const server = http.createServer((req, res) => {
     if (req.url === '/health' || req.url === '/') {
+      const tenants = tenantManager.list();
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({
         ok: true,
         app: 'fixo-pairban',
-        banned: pb.banned.size,
-        flagged: pb.flagged.size,
-        pairs: pb.pairs.length,
+        tenants: tenants.length,
+        connected: tenants.filter(t => t.status === 'connected').length,
         uptime: Math.floor(process.uptime())
       }));
     }
